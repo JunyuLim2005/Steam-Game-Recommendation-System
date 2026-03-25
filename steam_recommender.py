@@ -184,34 +184,58 @@ def recommend(game_name, top_n, method, rate, symbol, currency):
     src_tags = df.at[src_idx, "tags_dict"]
 
     idx_arr, scr_arr = indices[method]
-    n_idx = idx_arr[src_idx][:top_n]
-    n_scr = scr_arr[src_idx][:top_n].astype(float)
+
+    # Pull a larger candidate pool so that after deduplicating by name we
+    # still have enough unique results to fill top_n rows.
+    # (Duplicates arise from the same game having multiple app_ids in the dataset.)
+    pool_size = min(idx_arr.shape[1], max(top_n * 5, 50))
+    n_idx = idx_arr[src_idx][:pool_size]
+    n_scr = scr_arr[src_idx][:pool_size].astype(float)
 
     rows = []
+    seen_names = set()   # prevent duplicate game names in results
+
     for game_idx, match_score in zip(n_idx, n_scr):
-        row = df.iloc[int(game_idx)]
+        row      = df.iloc[int(game_idx)]
+        rec_name = row["name"]
+
+        # Skip duplicate names — keep only the highest-scored entry (first seen)
+        if rec_name in seen_names:
+            continue
+        seen_names.add(rec_name)
+
         rows.append({
-            "match_%":            round(float(match_score) * 100, 1),
-            "name":               row["name"],
-            f"price ({currency})":convert_price(float(row["price"]), rate, symbol, currency),
-            "genres":             row["genres_str"],
-            "why recommended":    make_reason(src_tags, row["tags_dict"], row["genres_str"]),
-            "⭐ rating":          star_rating(int(row["positive"]), int(row["negative"])),
+            "match_%":             round(float(match_score) * 100, 1),
+            "name":                rec_name,
+            f"price ({currency})": convert_price(float(row["price"]), rate, symbol, currency),
+            "genres":              row["genres_str"],
+            "why recommended":     make_reason(src_tags, row["tags_dict"], row["genres_str"]),
+            "\u2b50 rating":      star_rating(int(row["positive"]), int(row["negative"])),
         })
+
+        if len(rows) == top_n:   # stop once we have top_n unique results
+            break
+
     return pd.DataFrame(rows)
 
 
 # ── UI ───────────────────────────────────────────────────────────────────────────
-col1, col2, col3 = st.columns([3, 1, 1])
-with col1:
-    user_input = st.text_input(
-        "🔎 Enter a game name (partial names are OK)",
-        value=st.session_state["last_input"],
-    )
-with col2:
-    top_n = st.slider("Results", 3, 20, 5)
-with col3:
-    currency = st.selectbox("💱 Currency", ["USD", "MYR", "JPY", "CNY"])
+# Wrap the search input + recommend button inside st.form so that pressing
+# Enter in the text box submits the form exactly like clicking the button.
+with st.form(key="search_form"):
+    col1, col2, col3 = st.columns([3, 1, 1])
+    with col1:
+        user_input = st.text_input(
+            "🔎 Enter a game name (partial names are OK)",
+            value=st.session_state["last_input"],
+        )
+    with col2:
+        top_n = st.slider("Results", 3, 20, 5)
+    with col3:
+        currency = st.selectbox("💱 Currency", ["USD", "MYR", "JPY", "CNY"])
+
+    # form_submit_button fires on both button click AND Enter key press
+    submitted = st.form_submit_button("🎮 Recommend Games", type="primary")
 
 rates, live = fetch_rates()
 rate   = rates.get(currency, 1.0)
@@ -258,31 +282,30 @@ st.info(f"**Method: {title}**\n\n{desc}\n\n_{pros}_")
 
 st.divider()
 
-# ── Buttons ──────────────────────────────────────────────────────────────────────
-b1, b2 = st.columns([2, 8])
-with b1:
-    if st.button("🎮 Recommend Games", type="primary"):
-        candidates = find_candidates(user_input)
-        if not candidates:
-            st.error("❌ No matching game found. Try a different spelling.")
-            st.session_state["search_triggered"] = False
-        else:
-            st.session_state.update({
-                "search_triggered": True,
-                "candidates":       candidates,
-                "selected_game":    candidates[0],
-                "last_input":       user_input,
-            })
-with b2:
-    if st.session_state["search_triggered"]:
-        if st.button("🔄 Search again"):
-            st.session_state.update({
-                "search_triggered": False,
-                "candidates":       [],
-                "selected_game":    None,
-                "last_input":       "",
-            })
-            st.rerun()
+# ── Handle form submission (Enter key OR button click) ───────────────────────────
+if submitted:
+    candidates = find_candidates(user_input)
+    if not candidates:
+        st.error("❌ No matching game found. Try a different spelling.")
+        st.session_state["search_triggered"] = False
+    else:
+        st.session_state.update({
+            "search_triggered": True,
+            "candidates":       candidates,
+            "selected_game":    candidates[0],
+            "last_input":       user_input,
+        })
+
+# ── Search again button (outside form so it stays visible after results) ─────────
+if st.session_state["search_triggered"]:
+    if st.button("🔄 Search again"):
+        st.session_state.update({
+            "search_triggered": False,
+            "candidates":       [],
+            "selected_game":    None,
+            "last_input":       "",
+        })
+        st.rerun()
 
 # ── Results ─────────────────────────────────────────────────────────────────────
 if st.session_state["search_triggered"]:
