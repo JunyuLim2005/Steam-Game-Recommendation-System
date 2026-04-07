@@ -7,6 +7,8 @@ python -m streamlit run 名字.py
 pip install streamlit
 pip install pyarrow
 pip install rapidfuzz
+pip install seaborn
+
 
 
 # Step 1 — run ONCE (do this in terminal, takes 5–20 min)

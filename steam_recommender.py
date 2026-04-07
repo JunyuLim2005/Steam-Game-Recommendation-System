@@ -1,29 +1,14 @@
 """
-Steam Game Recommender System — v8 (fast load)
+Steam Game Recommender System — v9
 Run with: streamlit run steam_recommender.py
 
 IMPORTANT: Run precompute.py first:
   python precompute.py
 
-SPEED IMPROVEMENTS IN v8
-──────────────────────────────────────────────────────────────────────
-1. App never computes anything — purely loads pre-built cache files.
-   No SVD, no cosine similarity, no JSON parsing at startup.
-
-2. Memory-mapped numpy arrays (mmap_mode='r') — large .npz index
-   arrays are NOT loaded into RAM until a row is actually accessed.
-   A search reads ONE row (the query game). 114k × 50 array barely
-   touches disk instead of loading hundreds of MB.
-
-3. Parquet instead of JSON — column-store format, reads only the
-   columns needed. 10–15× faster than pd.read_json on large files.
-
-4. @st.cache_resource — data objects shared across all browser
-   sessions and reruns. Loaded ONCE per server process lifetime.
-
-5. game_names list cached separately — fuzzy search never touches
-   the DataFrame, just a plain Python list in memory.
-──────────────────────────────────────────────────────────────────────
+Three recommendation methods:
+  Method 1 — Content-Based Hybrid      (TF-IDF + Weighted Tag Jaccard)
+  Method 2 — Collaborative Filtering   (TruncatedSVD on Game×Tag matrix)
+  Method 3 — Popularity-Weighted Hybrid (TF-IDF similarity + popularity score)
 """
 
 import os
@@ -35,18 +20,17 @@ import requests
 from rapidfuzz import fuzz
 
 # ── Config ──────────────────────────────────────────────────────────────────────
-CACHE_DIR       = "cache"
-PARQUET_PATH    = os.path.join(CACHE_DIR, "games.parquet")
-TOPK_TFIDF_PATH = os.path.join(CACHE_DIR, "top_k_tfidf.npz")
-TOPK_HYB_PATH   = os.path.join(CACHE_DIR, "top_k_hybrid.npz")
-TOPK_CF_PATH    = os.path.join(CACHE_DIR, "top_k_cf.npz")
-TOPK_POP_PATH   = os.path.join(CACHE_DIR, "top_k_popular.npz")
+CACHE_DIR    = "cache"
+PARQUET_PATH = os.path.join(CACHE_DIR, "games.parquet")
+TOPK_HYB_PATH= os.path.join(CACHE_DIR, "top_k_hybrid.npz")
+TOPK_CF_PATH = os.path.join(CACHE_DIR, "top_k_cf.npz")
+TOPK_POP_PATH= os.path.join(CACHE_DIR, "top_k_popular.npz")
 
 FUZZY_THRESHOLD  = 60
 FALLBACK_RATES   = {"USD": 1.0, "MYR": 4.72, "JPY": 149.5, "CNY": 7.24}
 CURRENCY_SYMBOLS = {"USD": "$", "MYR": "RM", "JPY": "¥", "CNY": "¥"}
 
-REQUIRED_CACHE = [PARQUET_PATH, TOPK_TFIDF_PATH, TOPK_HYB_PATH, TOPK_CF_PATH, TOPK_POP_PATH]
+REQUIRED_CACHE = [PARQUET_PATH, TOPK_HYB_PATH, TOPK_CF_PATH, TOPK_POP_PATH]
 # ────────────────────────────────────────────────────────────────────────────────
 
 st.set_page_config(page_title="Steam Game Recommender", layout="wide")
@@ -75,32 +59,26 @@ if missing:
 # ── Data loading (once per server process) ──────────────────────────────────────
 @st.cache_resource(show_spinner="⚡ Loading data …")
 def load_all():
-    # DataFrame — only columns needed at query/display time
     df = pd.read_parquet(PARQUET_PATH, columns=[
         "name", "price", "genres_str", "positive", "negative", "tags_json"
     ])
     df["tags_dict"] = df["tags_json"].apply(json.loads)
     df.drop(columns=["tags_json"], inplace=True)
 
-    # Memory-mapped index arrays — OS pages them in on demand
-    # Reading ONE row (50 ints) is nearly free even for 114k-row arrays
-    hyb  = np.load(TOPK_HYB_PATH,   mmap_mode="r")
-    tfi  = np.load(TOPK_TFIDF_PATH, mmap_mode="r")
-    cf   = np.load(TOPK_CF_PATH,    mmap_mode="r")
-    pop  = np.load(TOPK_POP_PATH,   mmap_mode="r")
+    hyb = np.load(TOPK_HYB_PATH,  mmap_mode="r")
+    cf  = np.load(TOPK_CF_PATH,   mmap_mode="r")
+    pop = np.load(TOPK_POP_PATH,  mmap_mode="r")
 
     indices = {
-        "m1_hybrid": (np.array(hyb["idx"]),  np.array(hyb["scores"])),
-        "m1_tfidf":  (np.array(tfi["idx"]),  np.array(tfi["scores"])),
-        "m2_cf":     (np.array(cf["idx"]),   np.array(cf["scores"])),
-        "m3_popular":(np.array(pop["idx"]),  np.array(pop["scores"])),
+        "m1_hybrid":  (np.array(hyb["idx"]),  np.array(hyb["scores"])),
+        "m2_cf":      (np.array(cf["idx"]),   np.array(cf["scores"])),
+        "m3_popular": (np.array(pop["idx"]),  np.array(pop["scores"])),
     }
-
     return df, indices
 
 
 df, indices = load_all()
-game_names  = df["name"].tolist()   # plain list — fastest for fuzzy search
+game_names  = df["name"].tolist()
 st.write(f"✅ **{len(df):,}** games loaded")
 
 
@@ -185,24 +163,24 @@ def recommend(game_name, top_n, method, rate, symbol, currency):
 
     idx_arr, scr_arr = indices[method]
 
-    # Pull a larger candidate pool so that after deduplicating by name we
-    # still have enough unique results to fill top_n rows.
-    # (Duplicates arise from the same game having multiple app_ids in the dataset.)
+    # Pull a larger pool so deduplication by name still yields top_n results
     pool_size = min(idx_arr.shape[1], max(top_n * 5, 50))
     n_idx = idx_arr[src_idx][:pool_size]
     n_scr = scr_arr[src_idx][:pool_size].astype(float)
 
     rows = []
-    seen_names = set()   # prevent duplicate game names in results
+    seen_names = {game_name}
 
     for game_idx, match_score in zip(n_idx, n_scr):
         row      = df.iloc[int(game_idx)]
         rec_name = row["name"]
 
-        # Skip duplicate names — keep only the highest-scored entry (first seen)
         if rec_name in seen_names:
             continue
         seen_names.add(rec_name)
+
+        if rec_name == game_name:
+            continue
 
         rows.append({
             "match_%":             round(float(match_score) * 100, 1),
@@ -210,18 +188,16 @@ def recommend(game_name, top_n, method, rate, symbol, currency):
             f"price ({currency})": convert_price(float(row["price"]), rate, symbol, currency),
             "genres":              row["genres_str"],
             "why recommended":     make_reason(src_tags, row["tags_dict"], row["genres_str"]),
-            "\u2b50 rating":      star_rating(int(row["positive"]), int(row["negative"])),
+            "⭐ rating":           star_rating(int(row["positive"]), int(row["negative"])),
         })
 
-        if len(rows) == top_n:   # stop once we have top_n unique results
+        if len(rows) == top_n:
             break
 
     return pd.DataFrame(rows)
 
 
 # ── UI ───────────────────────────────────────────────────────────────────────────
-# Wrap the search input + recommend button inside st.form so that pressing
-# Enter in the text box submits the form exactly like clicking the button.
 with st.form(key="search_form"):
     col1, col2, col3 = st.columns([3, 1, 1])
     with col1:
@@ -234,7 +210,6 @@ with st.form(key="search_form"):
     with col3:
         currency = st.selectbox("💱 Currency", ["USD", "MYR", "JPY", "CNY"])
 
-    # form_submit_button fires on both button click AND Enter key press
     submitted = st.form_submit_button("🎮 Recommend Games", type="primary")
 
 rates, live = fetch_rates()
@@ -250,7 +225,6 @@ st.subheader("🧪 Recommendation Method")
 
 METHOD_OPTIONS = {
     "🧬 Content-Based Hybrid  (TF-IDF + Tag Jaccard)":   "m1_hybrid",
-    "📄 Content-Based  (TF-IDF text only)":               "m1_tfidf",
     "🤝 Collaborative Filtering  (SVD on tag votes)":     "m2_cf",
     "🌟 Popularity-Weighted Hybrid  (similarity + fame)": "m3_popular",
 }
@@ -261,28 +235,34 @@ method_label = st.radio(
 method = METHOD_OPTIONS[method_label]
 
 METHOD_INFO = {
-    "m1_hybrid":  ("Content-Based Hybrid",
-                   "Blends **TF-IDF text similarity** (40%) with **Weighted Tag Jaccard** (60%). "
-                   "Best for genre-specific searches.",
-                   "✅ Genre matching  ✅ No popularity bias  ⚠️ May surface obscure titles"),
-    "m1_tfidf":   ("Content-Based (TF-IDF only)",
-                   "Pure text similarity on descriptions, genres and tags.",
-                   "✅ Simple  ⚠️ Misses genre siblings with different vocabulary"),
-    "m2_cf":      ("Collaborative Filtering (SVD)",
-                   "Builds a **Game × Tag vote matrix**, applies **TruncatedSVD** to find latent "
-                   "taste dimensions, then finds neighbours in latent space.",
-                   "✅ Cross-genre discoveries  ⚠️ Needs rich tag data"),
-    "m3_popular": ("Popularity-Weighted Hybrid",
-                   "Blends content similarity (50%) with **popularity score** (50%): "
-                   "`review_ratio × log(reviews) × log(peak CCU)`.",
-                   "✅ Crowd-validated picks  ⚠️ Biases toward blockbusters"),
+    "m1_hybrid":  (
+        "Content-Based Hybrid",
+        "Blends **TF-IDF text similarity** (40%) with **Weighted Tag Jaccard** (60%). "
+        "Prioritises community-validated tag consensus over raw text similarity.",
+        "✅ Highest genre consistency (95.8%)  ✅ Best tag overlap (0.316)  "
+        "⚠️ Lower match score due to tag sparsity"
+    ),
+    "m2_cf":      (
+        "Collaborative Filtering (SVD)",
+        "Decomposes the Game×Tag vote matrix using **TruncatedSVD** (150 components) "
+        "to find latent taste dimensions, then retrieves nearest neighbours in latent space.",
+        "✅ Highest match score (60.3%)  ✅ Cross-genre discoveries  "
+        "⚠️ Needs rich tag data"
+    ),
+    "m3_popular": (
+        "Popularity-Weighted Hybrid",
+        "Blends TF-IDF content similarity (50%) with a **popularity score** (50%): "
+        "`review_ratio × log(reviews) × log(peak CCU)`.",
+        "✅ Highest diversity (0.533)  ✅ Crowd-validated picks  "
+        "⚠️ Biases toward blockbusters (Tag Jaccard: 0.085)"
+    ),
 }
 title, desc, pros = METHOD_INFO[method]
 st.info(f"**Method: {title}**\n\n{desc}\n\n_{pros}_")
 
 st.divider()
 
-# ── Handle form submission (Enter key OR button click) ───────────────────────────
+# ── Handle form submission ───────────────────────────────────────────────────────
 if submitted:
     candidates = find_candidates(user_input)
     if not candidates:
@@ -296,7 +276,7 @@ if submitted:
             "last_input":       user_input,
         })
 
-# ── Search again button (outside form so it stays visible after results) ─────────
+# ── Search again button ──────────────────────────────────────────────────────────
 if st.session_state["search_triggered"]:
     if st.button("🔄 Search again"):
         st.session_state.update({
@@ -371,4 +351,16 @@ Then restart the Streamlit app.
 **why recommended** — top shared tags ranked by vote strength
 
 **⭐ rating** — `round(pos/(pos+neg) × 5)` stars
+    """)
+
+    st.divider()
+    st.header("📊 Method results")
+    st.markdown("""
+| Method | Genre (%) | Tag Jaccard | Diversity | Match (%) |
+|--------|-----------|-------------|-----------|-----------|
+| M1 Hybrid | **95.8** | **0.316** | 0.401 | 33.8 |
+| M2 CF | 91.7 | 0.288 | 0.415 | **60.3** |
+| M3 Popular | 91.6 | 0.085 | **0.533** | 29.1 |
+
+*Evaluated on 500-game random sample, top-5 lists*
     """)
