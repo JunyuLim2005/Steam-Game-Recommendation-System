@@ -15,4 +15,4 @@ pip install seaborn
 python precompute.py
 
 # Step 2 — run every time (now loads in ~1–2 seconds)
-streamlit run steam_recommender.py
+python -m streamlit run steam_recommender.py
