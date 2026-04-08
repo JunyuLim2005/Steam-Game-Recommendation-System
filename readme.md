@@ -9,10 +9,8 @@ pip install pyarrow
 pip install rapidfuzz
 pip install seaborn
 
-
-
-# Step 1 — run ONCE (do this in terminal, takes 5–20 min)
+#Run This first
 python precompute.py
 
-# Step 2 — run every time (now loads in ~1–2 seconds)
+#Run this after
 python -m streamlit run steam_recommender.py

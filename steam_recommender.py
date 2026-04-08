@@ -1,16 +1,3 @@
-"""
-Steam Game Recommender System — v9
-Run with: streamlit run steam_recommender.py
-
-IMPORTANT: Run precompute.py first:
-  python precompute.py
-
-Three recommendation methods:
-  Method 1 — Content-Based Hybrid      (TF-IDF + Weighted Tag Jaccard)
-  Method 2 — Collaborative Filtering   (TruncatedSVD on Game×Tag matrix)
-  Method 3 — Popularity-Weighted Hybrid (TF-IDF similarity + popularity score)
-"""
-
 import os
 import json
 import numpy as np
@@ -19,7 +6,6 @@ import streamlit as st
 import requests
 from rapidfuzz import fuzz
 
-# ── Config ──────────────────────────────────────────────────────────────────────
 CACHE_DIR    = "cache"
 PARQUET_PATH = os.path.join(CACHE_DIR, "games.parquet")
 TOPK_HYB_PATH= os.path.join(CACHE_DIR, "top_k_hybrid.npz")
@@ -31,12 +17,10 @@ FALLBACK_RATES   = {"USD": 1.0, "MYR": 4.72, "JPY": 149.5, "CNY": 7.24}
 CURRENCY_SYMBOLS = {"USD": "$", "MYR": "RM", "JPY": "¥", "CNY": "¥"}
 
 REQUIRED_CACHE = [PARQUET_PATH, TOPK_HYB_PATH, TOPK_CF_PATH, TOPK_POP_PATH]
-# ────────────────────────────────────────────────────────────────────────────────
 
 st.set_page_config(page_title="Steam Game Recommender", layout="wide")
 st.title("🎮 Steam Game Recommender System")
 
-# ── Session state ───────────────────────────────────────────────────────────────
 for key, default in {
     "search_triggered": False,
     "candidates":       [],
@@ -46,7 +30,6 @@ for key, default in {
     if key not in st.session_state:
         st.session_state[key] = default
 
-# ── Cache check ─────────────────────────────────────────────────────────────────
 missing = [p for p in REQUIRED_CACHE if not os.path.exists(p)]
 if missing:
     st.error(
@@ -56,7 +39,6 @@ if missing:
     )
     st.stop()
 
-# ── Data loading (once per server process) ──────────────────────────────────────
 @st.cache_resource(show_spinner="⚡ Loading data …")
 def load_all():
     df = pd.read_parquet(PARQUET_PATH, columns=[
@@ -81,8 +63,6 @@ df, indices = load_all()
 game_names  = df["name"].tolist()
 st.write(f"✅ **{len(df):,}** games loaded")
 
-
-# ── Currency ────────────────────────────────────────────────────────────────────
 @st.cache_data(ttl=3600)
 def fetch_rates():
     try:
@@ -105,8 +85,6 @@ def convert_price(usd, rate, symbol, currency):
     v = usd * rate
     return f"{symbol}{v:.0f}" if currency == "JPY" else f"{symbol}{v:.2f}"
 
-
-# ── Fuzzy search ────────────────────────────────────────────────────────────────
 def find_candidates(query, n=5):
     q = query.strip().lower()
     if not q:
@@ -134,8 +112,6 @@ def find_candidates(query, n=5):
             break
     return out
 
-
-# ── Display helpers ─────────────────────────────────────────────────────────────
 def make_reason(src_tags, tgt_tags, genres):
     shared = {
         t: min(src_tags.get(t, 0), tgt_tags.get(t, 0))
@@ -155,15 +131,12 @@ def star_rating(pos, neg):
     stars = round(ratio * 5)
     return "⭐" * stars + "☆" * (5 - stars) + f"  {ratio*100:.0f}%"
 
-
-# ── Recommend ───────────────────────────────────────────────────────────────────
 def recommend(game_name, top_n, method, rate, symbol, currency):
     src_idx  = df[df["name"] == game_name].index[0]
     src_tags = df.at[src_idx, "tags_dict"]
 
     idx_arr, scr_arr = indices[method]
 
-    # Pull a larger pool so deduplication by name still yields top_n results
     pool_size = min(idx_arr.shape[1], max(top_n * 5, 50))
     n_idx = idx_arr[src_idx][:pool_size]
     n_scr = scr_arr[src_idx][:pool_size].astype(float)
@@ -196,8 +169,7 @@ def recommend(game_name, top_n, method, rate, symbol, currency):
 
     return pd.DataFrame(rows)
 
-
-# ── UI ───────────────────────────────────────────────────────────────────────────
+# UI
 with st.form(key="search_form"):
     col1, col2, col3 = st.columns([3, 1, 1])
     with col1:
@@ -220,7 +192,7 @@ if currency != "USD":
 
 st.divider()
 
-# ── Method selector ─────────────────────────────────────────────────────────────
+# Choose Method
 st.subheader("🧪 Recommendation Method")
 
 METHOD_OPTIONS = {
@@ -262,7 +234,6 @@ st.info(f"**Method: {title}**\n\n{desc}\n\n_{pros}_")
 
 st.divider()
 
-# ── Handle form submission ───────────────────────────────────────────────────────
 if submitted:
     candidates = find_candidates(user_input)
     if not candidates:
@@ -276,7 +247,6 @@ if submitted:
             "last_input":       user_input,
         })
 
-# ── Search again button ──────────────────────────────────────────────────────────
 if st.session_state["search_triggered"]:
     if st.button("🔄 Search again"):
         st.session_state.update({
@@ -287,7 +257,6 @@ if st.session_state["search_triggered"]:
         })
         st.rerun()
 
-# ── Results ─────────────────────────────────────────────────────────────────────
 if st.session_state["search_triggered"]:
     candidates = st.session_state["candidates"]
 
@@ -326,7 +295,7 @@ if st.session_state["search_triggered"]:
             use_container_width=True, hide_index=True,
         )
 
-# ── Sidebar ─────────────────────────────────────────────────────────────────────
+# Sidebar 
 with st.sidebar:
     st.header("⚙️ Info")
     st.markdown("""

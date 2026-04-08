@@ -1,15 +1,3 @@
-"""
-precompute.py — Run this ONCE before launching the app.
-Usage: python precompute.py
-
-Builds all cache files so the Streamlit app loads instantly.
-Progress is printed to terminal. Takes ~5–20 min depending on dataset size.
-
-Methods computed:
-  Method 1 — Content-Based Hybrid  (TF-IDF + Weighted Tag Jaccard)
-  Method 2 — Collaborative Filtering  (TruncatedSVD on Game×Tag matrix)
-  Method 3 — Popularity-Weighted Hybrid  (TF-IDF similarity + popularity score)
-"""
 
 import os
 import json
@@ -28,14 +16,13 @@ import matplotlib.ticker as mticker
 import warnings
 warnings.filterwarnings("ignore")
 
-# ── Config (must match steam_recommender.py) ────────────────────────────────────
 CACHE_DIR       = "cache"
 PARQUET_PATH    = os.path.join(CACHE_DIR, "games.parquet")
 TFIDF_PATH      = os.path.join(CACHE_DIR, "tfidf_matrix.npz")
-TOPK_HYB_PATH   = os.path.join(CACHE_DIR, "top_k_hybrid.npz")   # Method 1
+TOPK_HYB_PATH   = os.path.join(CACHE_DIR, "top_k_hybrid.npz")   
 CF_LATENT_PATH  = os.path.join(CACHE_DIR, "cf_latent.npy")
-TOPK_CF_PATH    = os.path.join(CACHE_DIR, "top_k_cf.npz")        # Method 2
-TOPK_POP_PATH   = os.path.join(CACHE_DIR, "top_k_popular.npz")   # Method 3
+TOPK_CF_PATH    = os.path.join(CACHE_DIR, "top_k_cf.npz")        
+TOPK_POP_PATH   = os.path.join(CACHE_DIR, "top_k_popular.npz")  
 GAMES_JSON      = "games.json"
 
 MAX_FEATURES    = 5000
@@ -43,10 +30,9 @@ SVD_COMPONENTS  = 150
 TOP_K_STORE     = 50
 BATCH_SIZE      = 500
 
-EVAL_SAMPLE     = 500   # random query games used for evaluation
-EVAL_TOP_N      = 5     # top-N list size used in evaluation
+EVAL_SAMPLE     = 500   
+EVAL_TOP_N      = 5     
 EVAL_SEED       = 42
-# ────────────────────────────────────────────────────────────────────────────────
 
 def log(msg):
     print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
@@ -78,11 +64,6 @@ def build_content(df):
         df["short_description"] + " " +
         df["about_the_game"]
     )
-
-
-# ════════════════════════════════════════════════════════════════════════════════
-# EVALUATION HELPERS
-# ════════════════════════════════════════════════════════════════════════════════
 
 def genre_consistency(query_genres_str, rec_genres_list):
     q_genres = set(query_genres_str.split())
@@ -181,7 +162,6 @@ def save_evaluation_charts(all_results, out_dir):
                 "Catalogue Coverage (%)"]
     colours  = ["#4C72B0", "#C44E52", "#8172B2"]   # 3 methods now
 
-    # Bar chart
     x     = np.arange(len(metrics))
     n_mth = len(methods)
     width = 0.22
@@ -211,7 +191,6 @@ def save_evaluation_charts(all_results, out_dir):
     plt.close()
     log(f"✅ Saved bar chart → {bar_path}")
 
-    # Radar chart
     norm_metrics = ["Genre Consistency (%)", "Mean Tag Jaccard",
                     "Intra-List Diversity", "Catalogue Coverage (%)"]
     all_vals = {m: [r[m] for r in all_results] for m in norm_metrics}
@@ -238,16 +217,11 @@ def save_evaluation_charts(all_results, out_dir):
     plt.close()
     log(f"✅ Saved radar chart → {radar_path}")
 
-
-# ════════════════════════════════════════════════════════════════════════════════
-# MAIN PRECOMPUTE
-# ════════════════════════════════════════════════════════════════════════════════
-
 def precompute():
     os.makedirs(CACHE_DIR, exist_ok=True)
     total_start = time.time()
 
-    # ── 1. Load & clean ──────────────────────────────────────────────────────────
+    #Load & clean
     log("Loading games.json …")
     with open(GAMES_JSON, "r", encoding="utf8") as f:
         data = json.load(f)
