@@ -211,22 +211,16 @@ METHOD_INFO = {
         "Content-Based Hybrid",
         "Blends **TF-IDF text similarity** (40%) with **Weighted Tag Jaccard** (60%). "
         "Prioritises community-validated tag consensus over raw text similarity.",
-        "✅ Highest genre consistency (95.8%)  ✅ Best tag overlap (0.316)  "
-        "⚠️ Lower match score due to tag sparsity"
     ),
     "m2_cf":      (
         "Collaborative Filtering (SVD)",
         "Decomposes the Game×Tag vote matrix using **TruncatedSVD** (150 components) "
         "to find latent taste dimensions, then retrieves nearest neighbours in latent space.",
-        "✅ Highest match score (60.3%)  ✅ Cross-genre discoveries  "
-        "⚠️ Needs rich tag data"
     ),
     "m3_popular": (
         "Popularity-Weighted Hybrid",
         "Blends TF-IDF content similarity (50%) with a **popularity score** (50%): "
         "`review_ratio × log(reviews) × log(peak CCU)`.",
-        "✅ Highest diversity (0.533)  ✅ Crowd-validated picks  "
-        "⚠️ Biases toward blockbusters (Tag Jaccard: 0.085)"
     ),
 }
 title, desc, pros = METHOD_INFO[method]
@@ -294,42 +288,3 @@ if st.session_state["search_triggered"]:
             recommend(selected, top_n, method, rate, symbol, currency),
             use_container_width=True, hide_index=True,
         )
-
-# Sidebar 
-with st.sidebar:
-    st.header("⚙️ Info")
-    st.markdown("""
-**To rebuild cache** (after updating games.json):
-```
-python precompute.py
-```
-Then restart the Streamlit app.
-    """)
-
-    st.divider()
-    st.header("💱 Exchange rates")
-    for cur, r in rates.items():
-        if cur != "USD":
-            st.caption(f"1 USD = {r:.4f} {cur}")
-
-    st.divider()
-    st.header("📖 Column guide")
-    st.markdown("""
-**match_%** — similarity score (0–100)
-
-**why recommended** — top shared tags ranked by vote strength
-
-**⭐ rating** — `round(pos/(pos+neg) × 5)` stars
-    """)
-
-    st.divider()
-    st.header("📊 Method results")
-    st.markdown("""
-| Method | Genre (%) | Tag Jaccard | Diversity | Match (%) |
-|--------|-----------|-------------|-----------|-----------|
-| M1 Hybrid | **95.8** | **0.316** | 0.401 | 33.8 |
-| M2 CF | 91.7 | 0.288 | 0.415 | **60.3** |
-| M3 Popular | 91.6 | 0.085 | **0.533** | 29.1 |
-
-*Evaluated on 500-game random sample, top-5 lists*
-    """)
